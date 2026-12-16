@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+# 自动检查（2026-12-15 制度化）：①评分权重求和 ②DCF按公布参数复算 ③派息率口径对齐 ④结论强度<=证据强度标记
+# 用法：python3 scripts/valuation_checks.py > data/checks/<date>_checks.txt
+SO = 198.44  # 亿股（扣回购后 198.28 口径差 <0.1%，不影响检查）
+
+print("="*60, "\nCHECK-1 评分表权重求和校验")
+weights = {"A":13,"B":14,"C":14,"D":10,"E":6,"F":8,"G":6,"H":2}  # 框架口径重评（判断项取严）
+bonus_I = 3
+ah = sum(weights.values()); raw = ah + bonus_I; red = -(8+6)   # R3 -8, R4 -6
+print(f"  A-H 合计 = {ah}（若文件声称 79 或 82 → FAIL，以脚本为准）")
+print(f"  +I {bonus_I} = {raw} | 红线 {red} | 最终 = {raw+red}/100")
+print(f"  评级带：50-63 C / 64-77 B → {raw+red} 落在 {'C级上沿' if raw+red<64 else 'B级'}（B/C 边界）")
+assert ah == 73, "A-H sum drift"
+
+print("="*60, "\nCHECK-2 DCF 按公布参数复算（底稿 line69-72 参数）")
+fcf=[150,280,380]; pv1=sum(f/1.1**(i+1) for i,f in enumerate(fcf))
+tr=[380*1.12, 380*1.12*1.08, 550]; pv_tr=sum(f/1.1**(i+4) for i,f in enumerate(tr))
+tv=550*1.03/0.07; pv_tv=tv/1.1**6
+A=(pv1+pv_tr+pv_tv)/SO
+print(f"  口径A（FCF路径+不标准化终值）= {(pv1+pv_tr+pv_tv):.0f}亿 → {A:.1f}元  [底稿称31 ✓]")
+tvB=960*1.03/0.07; B=(pv1+tvB/1.1**3)/SO
+print(f"  口径B（终值=成熟净利1200×80%）= {B:.1f}元")
+pvNI=sum(n/1.1**(i+1) for i,n in enumerate([810,1000,1200]))
+tvC=0.85*1200*1.03/0.07; C=(pvNI+tvC/1.1**3)/SO
+print(f"  口径C（净利还原）= {C:.1f}元  [底稿'63'的真身，63需≈12,500亿]")
+pvJ=sum(f/1.1**(i+1) for i,f in enumerate([22,239,350])); tvD=0.75*1200*1.03/0.07
+D=(pvJ+tvD/1.1**3)/SO
+print(f"  口径D（金元路径+标准化终值）= {D:.1f}元")
+p_low, p_mid, p_hi = 0.35, 0.50, 0.15
+exp = p_low*(A+D)/2*0.6+A*0.4*0  # 简化：低家族取 A 与 21.9 均值
+low_fam=(A+21.9)/2
+exp_dcf = p_low*low_fam + p_mid*(B+D)/2 + p_hi*C
+print(f"  概率加权（低{p_low:.0%}/中{p_mid:.0%}/高{p_hi:.0%}）= {exp_dcf:.1f}元  ← DCF 锚")
+assert abs(A-31)<2, "DCF-A 复算漂移"
+
+print("="*60, "\nCHECK-3 派息率口径对齐")
+hist = {2021:98.91/200.10, 2023:115.23/210.40, 2025:194.51/352.86}
+print(f"  已验证年付率：2021 {hist[2021]:.1%} / 2023 {hist[2023]:.1%} / 2025 {hist[2025]:.1%}")
+ni27, ni28 = 802, 1001; eps27, eps28 = ni27/SO, ni28/SO
+for p in [0.33,0.40,0.50,0.55]:
+    print(f"  2027 付率{p:.0%} → DPS {eps27*p:.2f} | 对成本36.511 股息率 {eps27*p/36.511:.1%}")
+print(f"  下限锚：0.98元/股（194.49亿 = FY2025 水平）→ 2027 付率下限 {0.98/eps27:.0%}")
+print(f"  2026 前三季度实际 32.9%；国金 0.98 平放 = 2027 {0.98/eps27:.0%}/2028 {0.98/eps28:.0%}")
+
+print("="*60, "\nCHECK-4 结论强度标记（人工登记项，脚本仅存档）")
+print("  [ ] 矩阵/穷举类结论 ≤ '锚内稳健'（不得作独立证据）")
+print("  [ ] 评分含判断项 ±3 区间披露")
+print("  [ ] 情景表含深度熊（利润下降路径）概率≥10%")
+print("  [ ] 估值中枢为概率加权（不预选家族）")
+
+print("="*60, "\nBONUS 营运资本桥（E16 复算）")
+rev=[14785,20696,25964]; ni=[606,802,1001]; da=[85,100,115]; capex=[200,240,280]
+prev=9028.87
+for inten in [0.134,0.11,0.09]:
+    row=[]
+    for i in range(3):
+        d=rev[i]-prev; ocf=ni[i]+da[i]-inten*d; row.append(ocf-capex[i]); prev2=rev[i]
+        prev=rev[i] if i==0 else prev
+    # 逐年正确计算
+    prev=9028.87; row=[]
+    for i in range(3):
+        d=rev[i]-prev; ocf=ni[i]+da[i]-inten*d; row.append(ocf-capex[i]); prev=rev[i]
+    print(f"  强度{inten:.1%} → FCF 2026/27/28 = {row[0]:+.0f}/{row[1]:+.0f}/{row[2]:+.0f} 亿")
+
+print("="*60, "\nBONUS 中性加权合成")
+w=[.25,.25,.15,.10,.10,.05,.05]
+def comp(dcf,ev,peg,div,sotp): return w[0]*dcf+w[1]*50+w[2]*ev+w[3]*peg+w[4]*div+w[5]*30+w[6]*sotp
+for name,(a,b,c,d,e) in {"保守":(44,39,52,41,72),"中枢":(exp_dcf,44,60,45,81),"乐观":(50,46,67,51,90)}.items():
+    v=comp(a,b,c,d,e); print(f"  {name}: DCF{a:.0f}/EV{b}/PEG{c}/股息{d}/SOTP{e} → {v:.1f}元 | 对36.4 折价 {(1-36.4/v)*100:.0f}%")
+print("\nALL CHECKS DONE")
